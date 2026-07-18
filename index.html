@@ -120,6 +120,7 @@ label.f{display:block;font-size:.75rem;color:var(--muted);margin-bottom:4px;text
 
 <input type="file" id="fileInput" accept=".json,application/json" style="display:none">
 <input type="file" id="restoreInput" accept=".json,application/json" style="display:none">
+<input type="file" id="cfgFileInput" accept=".json,application/json" style="display:none">
 
 <script>
 'use strict';
@@ -461,6 +462,24 @@ function renderMonitor(){
  document.getElementById('monBack').addEventListener('click',()=>{screen='home';render();});
 }
 
+/* ============ CONFIGURAÇÃO (itens + perguntas) — exportar/importar arquivo .json ============ */
+function exportConfigJson(){
+ const payload={type:'HKCFG',version:1,categories:getCats(),questions:getQuestions(),mode:state.mode,exportedAt:new Date().toISOString()};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(blob);
+ a.download='housekeeping_config_'+new Date().toISOString().slice(0,10)+'.json';
+ document.body.appendChild(a);a.click();document.body.removeChild(a);
+ setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+function applyConfig(cfg){
+ state.categories=cfg.categories;
+ state.questions=cfg.questions;
+ if(cfg.mode==='qtd'||cfg.mode==='nivel')state.mode=cfg.mode;
+ normCats();ensureQuestions();
+ save();
+}
+
 /* ============ EDITOR DE ITENS ============ */
 function slugify(s){
  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,24)||('cat'+Date.now());
@@ -556,9 +575,13 @@ function renderEditor(){
    <div style="font-size:.72rem;color:var(--muted);margin:-4px 0 10px">Copia as 2 linhas de configuração. No GitHub (lápis), localize as linhas que começam com <b style="color:var(--text)">const DEFAULT_CATEGORIES=</b> e <b style="color:var(--text)">const DEFAULT_QUESTIONS=</b> (uma embaixo da outra), apague as duas e cole no lugar.</div>
    <button type="button" class="btn" id="cfgShare" style="background:var(--green);color:#00300f">📲 Enviar configuração (WhatsApp)</button>
    <button type="button" class="btn btn-dark" id="cfgImport">📥 Receber configuração (colar código)</button>
+   <div style="height:4px"></div>
+   <button type="button" class="btn btn-dark" id="cfgExportFile">💾 Exportar arquivo .json</button>
+   <button type="button" class="btn btn-dark" id="cfgImportFile">📁 Receber arquivo .json</button>
+   <div style="font-size:.72rem;color:var(--muted);margin-top:-4px">O arquivo .json é a forma mais confiável de levar a configuração para outro celular: exporte aqui, envie o arquivo (WhatsApp, e-mail, etc.) e no outro aparelho toque em "🔄 Atualizar" na tela inicial, ou em "📁 Receber arquivo .json" aqui mesmo.</div>
   </div>
 
-  <button type="button" class="btn btn-primary" id="edDone">✅ Concluir edição</button>
+  <button type="button" class="btn btn-primary" id="edDone">✅ Concluir e Exportar Configuração</button>
   <button type="button" class="btn btn-red" id="edReset">↩️ Restaurar itens padrão</button>
   <button type="button" class="btn btn-dark" id="edBack">← Voltar ao Painel do Monitor</button>`;
  app.innerHTML=html;
@@ -723,6 +746,26 @@ function renderEditor(){
    save();render();toast('✅ Configuração aplicada');
   }catch(e){toast('⚠️ Código inválido ou incompleto');}
  });
+ document.getElementById('cfgExportFile').addEventListener('click',()=>{
+  exportConfigJson();
+  toast('💾 Arquivo de configuração exportado');
+ });
+ document.getElementById('cfgImportFile').addEventListener('click',()=>document.getElementById('cfgFileInput').click());
+ document.getElementById('cfgFileInput').addEventListener('change',function(){
+  const f=this.files[0];this.value='';
+  if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+   try{
+    const cfg=JSON.parse(rd.result);
+    if(!cfg||!Array.isArray(cfg.categories)||!Array.isArray(cfg.questions))throw new Error('inválido');
+    if(!confirm('Aplicar esta configuração? Ela substitui os itens e perguntas atuais deste aparelho (o histórico de auditorias é mantido).'))return;
+    applyConfig(cfg);
+    render();toast('✅ Configuração aplicada');
+   }catch(e){toast('⚠️ Arquivo .json inválido');}
+  };
+  rd.readAsText(f);
+ });
 
  document.getElementById('edReset').addEventListener('click',()=>{
   if(!confirm('Restaurar a lista padrão de itens? Suas personalizações serão perdidas (o histórico de auditorias é mantido).'))return;
@@ -731,7 +774,12 @@ function renderEditor(){
   save();render();toast('↩️ Itens padrão restaurados');
  });
  const goBack=()=>{screen='monitor';render();};
- document.getElementById('edDone').addEventListener('click',goBack);
+ document.getElementById('edDone').addEventListener('click',()=>{
+  save();
+  exportConfigJson();
+  toast('✅ Edição concluída · configuração exportada');
+  goBack();
+ });
  document.getElementById('edBack').addEventListener('click',goBack);
 }
 
@@ -1022,9 +1070,18 @@ document.getElementById('fileInput').addEventListener('change',function(){
  rd.onload=()=>{
   try{
    const d=JSON.parse(rd.result);
-   const added=mergeAudits(d);
+   const partes=[];
+   if(d&&Array.isArray(d.audits)){
+    const added=mergeAudits(d);
+    partes.push(added+' auditoria(s) nova(s)');
+   }
+   if(d&&Array.isArray(d.categories)&&Array.isArray(d.questions)){
+    applyConfig(d);
+    partes.push('itens e perguntas atualizados');
+   }
+   if(!partes.length)throw new Error('formato desconhecido');
    save();render();
-   toast(`Atualizado às ${nowHMS()} · ${added} nova(s)`);
+   toast(`Atualizado às ${nowHMS()} · `+partes.join(' · '));
   }catch(e){toast('⚠️ Arquivo .json inválido');}
  };
  rd.readAsText(f);
